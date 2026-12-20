@@ -1,12 +1,14 @@
 """Ebook file integrity verification (EPUB, PDF, MOBI/AZW3)."""
 
 from pathlib import Path
+import re
 import xml.etree.ElementTree as ET
 import zipfile
 
 from book_worm.models import VerificationResult
 
 MIN_FILE_BYTES = 1024
+MAX_BAD_WRAP_RATIO = 0.35
 
 
 def verify_book(path: Path) -> VerificationResult:
@@ -61,9 +63,38 @@ def _verify_epub(path: Path) -> VerificationResult:
             if not items:
                 return VerificationResult(ok=False, fmt="epub", reason="empty OPF manifest")
 
+            wrap_ratio = _epub_bad_wrap_ratio(zf)
+            if wrap_ratio > MAX_BAD_WRAP_RATIO:
+                return VerificationResult(
+                    ok=False,
+                    fmt="epub",
+                    reason=f"broken line-wrapping detected ({wrap_ratio:.0%} mid-sentence paragraph breaks)",
+                    has_cover=has_cover,
+                )
+
             return VerificationResult(ok=True, fmt="epub", reason="valid epub", has_cover=has_cover)
     except (zipfile.BadZipFile, ET.ParseError, KeyError, OSError) as exc:
         return VerificationResult(ok=False, fmt="epub", reason=f"epub error: {exc}")
+
+
+def _epub_bad_wrap_ratio(zf: zipfile.ZipFile) -> float:
+    """Detect PDF/TXT hard-wrapped conversions where most <p> tags end mid-sentence."""
+    total = 0
+    bad = 0
+    for name in zf.namelist():
+        if not name.lower().endswith((".html", ".xhtml", ".htm")):
+            continue
+        raw = zf.read(name).decode("utf-8", errors="ignore")
+        for p in re.findall(r"<p[^>]*>(.*?)</p>", raw, re.S | re.IGNORECASE):
+            txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", p)).strip()
+            if len(txt) < 35:
+                continue
+            total += 1
+            if re.search(r"[a-zA-Z,]\s*$", txt):
+                bad += 1
+    if total < 50:
+        return 0.0
+    return bad / total
 
 
 def _opf_has_cover(opf: ET.Element, names: set[str], opf_dir: str) -> bool:

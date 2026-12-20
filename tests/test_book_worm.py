@@ -75,6 +75,30 @@ class TestBookWorm(unittest.TestCase):
             self.assertTrue(res2.ok, res2.reason)
             self.assertTrue(res2.has_cover)
 
+    def test_epub_rejects_broken_line_wraps(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            epub = Path(td) / "wrapped.epub"
+            _make_minimal_epub(epub)
+            bad_chap = (
+                "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+                + "".join(
+                    f"<p>Paragraph {i}: this line was hard wrapped in the middle of a sentence without</p>"
+                    for i in range(80)
+                )
+                + "</body></html>"
+            )
+            with zipfile.ZipFile(epub, "r") as zin:
+                entries = {n: zin.read(n) for n in zin.namelist()}
+            entries["OEBPS/chap1.xhtml"] = bad_chap.encode("utf-8")
+            with zipfile.ZipFile(epub, "w") as zout:
+                zout.writestr("mimetype", entries["mimetype"], compress_type=zipfile.ZIP_STORED)
+                for k, v in entries.items():
+                    if k != "mimetype":
+                        zout.writestr(k, v, compress_type=zipfile.ZIP_DEFLATED)
+            res = verify_book(epub)
+            self.assertFalse(res.ok)
+            self.assertIn("broken line-wrapping", res.reason)
+
     def test_pdf_and_mobi_verify(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             pdf = Path(td) / "ok.pdf"
