@@ -57,6 +57,7 @@ class SourceManager:
         author: str = "",
         lang: str = "en",
         include_fallbacks: bool = True,
+        preferred_format: str = "",
     ) -> list[BookResult]:
         query = f"{title} {author}".strip()
         results: list[BookResult] = self.annas.search(title, lang=lang)
@@ -68,5 +69,8 @@ class SourceManager:
                 results.extend(src.search(query, lang=lang))
 
         results = [r for r in results if r.is_supported_format]
+        if preferred_format:
+            want = preferred_format.lower().strip().lstrip(".")
+            results = [r for r in results if r.fmt.lower() == want]
         results.sort(key=lambda r: score_result(r, title, author))
         return results

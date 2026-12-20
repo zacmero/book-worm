@@ -9,22 +9,25 @@ from book_worm.cover import embed_cover_in_epub, fetch_cover_bytes
 from book_worm.kindle import send_to_kindle
 from book_worm.models import BookResult, ProcessReport
 from book_worm.naming import format_book_filename
+from book_worm.presets import SERIES_PRESETS
 from book_worm.sources import AuthRequiredError, SourceManager
 from book_worm.sources.http import download_to_file, make_opener
 from book_worm.verify import verify_book
 
-# The Culture series by Iain M. Banks (excluding Consider Phlebas)
-CULTURE_SERIES_REMAINING: tuple[tuple[str, str], ...] = (
-    ("The Player of Games", "Iain M. Banks"),
-    ("Use of Weapons", "Iain M. Banks"),
-    ("The State of the Art", "Iain M. Banks"),
-    ("Excession", "Iain M. Banks"),
-    ("Inversions", "Iain M. Banks"),
-    ("Look to Windward", "Iain M. Banks"),
-    ("Matter", "Iain M. Banks"),
-    ("Surface Detail", "Iain M. Banks"),
-    ("The Hydrogen Sonata", "Iain M. Banks"),
-)
+
+def _load_books_file(path: Path) -> list[tuple[str, str]]:
+    """Parse lines of 'Book Title - Author' or 'Book Title' from a text file."""
+    books: list[tuple[str, str]] = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if " - " in line:
+            t, a = line.split(" - ", 1)
+            books.append((t.strip(), a.strip()))
+        else:
+            books.append((line, ""))
+    return books
 
 
 def process_book(
@@ -34,8 +37,14 @@ def process_book(
     config: Config,
     manager: SourceManager,
     send: bool = False,
+    preferred_format: str = "",
 ) -> ProcessReport:
-    candidates = manager.search(title, author=author, lang=lang)
+    candidates = manager.search(
+        title,
+        author=author,
+        lang=lang,
+        preferred_format=preferred_format,
+    )
     if not candidates:
         return ProcessReport(
             query_title=title,
@@ -148,17 +157,21 @@ def main(argv: list[str] | None = None) -> int:
     p_search.add_argument("title")
     p_search.add_argument("--author", default="")
     p_search.add_argument("--lang", default="en")
+    p_search.add_argument("--format", dest="fmt", default="", help="Filter by format (epub, azw3, mobi, pdf)")
     p_search.add_argument("--limit", type=int, default=10)
 
     p_get = sub.add_parser("get", help="Download, verify, cover-tag, and optionally send a book")
     p_get.add_argument("title")
     p_get.add_argument("--author", default="")
     p_get.add_argument("--lang", default="en")
+    p_get.add_argument("--format", dest="fmt", default="", help="Require format (epub, azw3, mobi, pdf)")
     p_get.add_argument("--send", action="store_true")
 
-    p_series = sub.add_parser("series", help="Download/test a predefined series")
-    p_series.add_argument("name", choices=["culture"])
+    p_series = sub.add_parser("series", help="Download/test a series preset or a books text file")
+    p_series.add_argument("name", nargs="?", default="", help=f"Preset name ({', '.join(SERIES_PRESETS)})")
+    p_series.add_argument("--file", type=Path, help="Text file with 'Book Title - Author' lines")
     p_series.add_argument("--lang", default="en")
+    p_series.add_argument("--format", dest="fmt", default="", help="Require format (epub, azw3, mobi, pdf)")
     p_series.add_argument("--send", action="store_true")
     p_series.add_argument("--search-only", action="store_true")
 
@@ -179,21 +192,45 @@ def main(argv: list[str] | None = None) -> int:
     manager = SourceManager(config)
 
     if args.cmd == "search":
-        results = manager.search(args.title, author=args.author, lang=args.lang)
+        results = manager.search(
+            args.title,
+            author=args.author,
+            lang=args.lang,
+            preferred_format=args.fmt,
+        )
         _print_candidates(results, limit=args.limit)
         return 0
 
     if args.cmd == "get":
-        rep = process_book(args.title, args.author, args.lang, config, manager, send=args.send)
+        rep = process_book(
+            args.title,
+            args.author,
+            args.lang,
+            config,
+            manager,
+            send=args.send,
+            preferred_format=args.fmt,
+        )
         print(f"[{rep.status}] {rep.query_title} - {rep.query_author}: {rep.message}")
         return 0 if rep.status in ("downloaded", "sent") else 1
 
     if args.cmd == "series":
-        books = CULTURE_SERIES_REMAINING
+        if args.file:
+            books = _load_books_file(args.file)
+        elif args.name in SERIES_PRESETS:
+            books = list(SERIES_PRESETS[args.name])
+        else:
+            print(f"Specify a preset ({', '.join(SERIES_PRESETS)}) or --file <path>", file=sys.stderr)
+            return 2
         exit_code = 0
         for title, author in books:
             if args.search_only:
-                res = manager.search(title, author=author, lang=args.lang)
+                res = manager.search(
+                    title,
+                    author=author,
+                    lang=args.lang,
+                    preferred_format=args.fmt,
+                )
                 top = res[0] if res else None
                 if top:
                     print(f"[OK] {title} - {author} -> [{top.fmt.upper()}] {top.source} | {top.url}")
@@ -201,7 +238,15 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"[MISS] {title} - {author}")
                     exit_code = 1
             else:
-                rep = process_book(title, author, args.lang, config, manager, send=args.send)
+                rep = process_book(
+                    title,
+                    author,
+                    args.lang,
+                    config,
+                    manager,
+                    send=args.send,
+                    preferred_format=args.fmt,
+                )
                 print(f"[{rep.status}] {title} - {author}: {rep.message}")
                 if rep.status not in ("downloaded", "sent"):
                     exit_code = 1

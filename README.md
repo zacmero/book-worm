@@ -34,14 +34,18 @@ Key `.env` variables:
 # Search across all sources & rank by format (EPUB > AZW3 > MOBI > KF8 > PDF)
 python3 -m book_worm.cli search "The Player of Games" --author "Iain M. Banks" --lang en
 
+# Filter to a specific format (e.g. pdf, mobi, azw3, epub)
+python3 -m book_worm.cli get "Use of Weapons" --author "Iain M. Banks" --format mobi --send
+
 # Download, verify, embed cover if missing, rename, and send to Kindle
 python3 -m book_worm.cli get "Use of Weapons" --author "Iain M. Banks" --lang en --send
 
 # Download only (no email)
 python3 -m book_worm.cli get "Excession" --author "Iain M. Banks"
 
-# Batch process the Culture series (excluding Consider Phlebas)
+# Batch process a preset (culture) or any text file of "Book Title - Author" lines
 python3 -m book_worm.cli series culture --lang en --send
+python3 -m book_worm.cli series --file my_books.txt --format epub --send
 python3 -m book_worm.cli series culture --search-only
 
 # Verify an existing ebook file
