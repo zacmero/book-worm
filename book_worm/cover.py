@@ -67,8 +67,9 @@ def embed_cover_in_epub(
     cover_bytes: bytes,
     ext: str = "jpg",
     mime: str = "image/jpeg",
+    replace_existing: bool = True,
 ) -> bool:
-    """Embed cover_bytes into an EPUB's OPF manifest & metadata."""
+    """Embed or replace the cover image in an EPUB's OPF manifest & metadata."""
     tmp_path = epub_path.with_suffix(".tmp.epub")
     try:
         with zipfile.ZipFile(epub_path, "r") as zin:
@@ -89,24 +90,42 @@ def embed_cover_in_epub(
             if manifest is None or metadata is None:
                 return False
 
-            # Add manifest item
-            item = ET.SubElement(
-                manifest,
-                f"{{{OPF_NS}}}item",
-                {
-                    "id": "book-worm-cover",
-                    "href": cover_href,
-                    "media-type": mime,
-                    "properties": "cover-image",
-                },
-            )
-            _ = item
-            # Add EPUB2-compatible <meta name="cover"> for Kindle
-            ET.SubElement(
-                metadata,
-                f"{{{OPF_NS}}}meta",
-                {"name": "cover", "content": "book-worm-cover"},
-            )
+            existing_cover_id = None
+            for meta in metadata.findall(".//{*}meta"):
+                if meta.attrib.get("name") == "cover" and meta.attrib.get("content"):
+                    existing_cover_id = meta.attrib["content"]
+                    break
+
+            replaced = False
+            if replace_existing:
+                for item in manifest.findall(".//{*}item"):
+                    props = item.attrib.get("properties", "")
+                    if item.attrib.get("id") == existing_cover_id or "cover-image" in props.split():
+                        cover_href = item.attrib.get("href", cover_href)
+                        cover_zip_path = f"{opf_dir}{cover_href}"
+                        item.set("media-type", mime)
+                        if "cover-image" not in props.split():
+                            item.set("properties", (props + " cover-image").strip())
+                        replaced = True
+                        break
+
+            if not replaced:
+                ET.SubElement(
+                    manifest,
+                    f"{{{OPF_NS}}}item",
+                    {
+                        "id": "book-worm-cover",
+                        "href": cover_href,
+                        "media-type": mime,
+                        "properties": "cover-image",
+                    },
+                )
+                ET.SubElement(
+                    metadata,
+                    f"{{{OPF_NS}}}meta",
+                    {"name": "cover", "content": "book-worm-cover"},
+                )
+
             new_opf = ET.tostring(opf, encoding="utf-8", xml_declaration=True)
 
             with zipfile.ZipFile(tmp_path, "w") as zout:

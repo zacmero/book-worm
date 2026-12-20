@@ -168,6 +168,12 @@ def main(argv: list[str] | None = None) -> int:
     p_send = sub.add_parser("send", help="Send an existing ebook file to Kindle")
     p_send.add_argument("file", type=Path)
 
+    p_cover = sub.add_parser("fix-cover", help="Fetch and replace cover image in an EPUB")
+    p_cover.add_argument("file", type=Path)
+    p_cover.add_argument("--title", required=True)
+    p_cover.add_argument("--author", default="")
+    p_cover.add_argument("--send", action="store_true")
+
     args = parser.parse_args(argv)
     config = Config.load()
     manager = SourceManager(config)
@@ -218,6 +224,29 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"Sent {args.file} to {config.kindle_email}")
         return 0
+
+    if args.cmd == "fix-cover":
+        cover = fetch_cover_bytes(args.title, args.author)
+        if not cover:
+            print(f"Could not find cover for {args.title}", file=sys.stderr)
+            return 1
+        if not embed_cover_in_epub(args.file, *cover, replace_existing=True):
+            print(f"Failed to embed cover into {args.file}", file=sys.stderr)
+            return 1
+        ver = verify_book(args.file)
+        print(f"Updated cover in {args.file} (ok={ver.ok}, has_cover={ver.has_cover})")
+        if args.send:
+            send_to_kindle(
+                file_path=args.file,
+                sender_email=config.smtp_user,
+                kindle_email=config.kindle_email,
+                smtp_host=config.smtp_host,
+                smtp_port=config.smtp_port,
+                smtp_user=config.smtp_user,
+                smtp_password=config.smtp_password,
+            )
+            print(f"Sent {args.file} to {config.kindle_email}")
+        return 0 if ver.ok else 1
 
     return 1
 
